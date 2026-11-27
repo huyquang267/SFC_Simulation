@@ -1,103 +1,122 @@
 """
-Vẽ 4 hình giống bài báo từ paper_results.csv:
-Fig. 5 Acceptance, Fig. 6 Power vs Load,
-Fig. 7 Power vs Utilization, Fig. 8 Downtime.
+Plot Fig. 5 - Fig. 8 from results/summary.csv (mean over seeds,
+shaded band = 95% confidence interval).
 
-Nhiều seed -> lấy trung bình theo (strategy, hour).
+  Fig. 5  Acceptance ratio vs offered load
+  Fig. 6  System power (Real and Ideal) vs offered load
+  Fig. 7  System power (Real and Ideal) vs utilization
+  Fig. 8  Hourly downtime of an SFC vs offered load
+
+Usage:
+    python plot_paper_results.py
+    python plot_paper_results.py --input results/summary.csv --outdir results
 """
 
 import argparse
 import csv
+import os
 from collections import defaultdict
-from statistics import mean
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
 STRATEGIES = ["Cloud", "Edge-cloud", "Edge-cloud + EO"]
-LABELS = {"Cloud": "Cloud", "Edge-cloud": "Edge-cloud",
-          "Edge-cloud + EO": "Edge-cloud+EO"}
-
-# Màu/marker theo bài báo.
-REAL_STYLE = {
-    "Cloud": dict(color="#bcbd22", marker="^"),
-    "Edge-cloud": dict(color="#c71585", marker=">"),
-    "Edge-cloud + EO": dict(color="#17becf", marker="s"),
-}
-IDEAL_STYLE = {
-    "Cloud": dict(color="blue", marker="*"),
-    "Edge-cloud": dict(color="red", marker="v"),
-    "Edge-cloud + EO": dict(color="green", marker="o"),
-}
-
-FIELDS = ["offered_load_pct", "acceptance_ratio", "average_utilization",
-          "ideal_power_kw", "real_power_kw", "downtime_s"]
+LABEL = {"Cloud": "Cloud", "Edge-cloud": "Edge-cloud",
+         "Edge-cloud + EO": "Edge-cloud+EO"}
+REAL = {"Cloud": dict(color="#bcbd22", marker="^"),
+        "Edge-cloud": dict(color="#c71585", marker=">"),
+        "Edge-cloud + EO": dict(color="#17becf", marker="s")}
+IDEAL = {"Cloud": dict(color="blue", marker="*"),
+         "Edge-cloud": dict(color="red", marker="v"),
+         "Edge-cloud + EO": dict(color="green", marker="o")}
 
 
-def load(filename):
-    groups = defaultdict(list)
-    with open(filename, encoding="utf-8-sig", newline="") as file:
-        for row in csv.DictReader(file):
-            if row["phase"] == "arrivals":
-                groups[(row["strategy"], int(row["hour"]))].append(row)
-
+def load(path):
     data = defaultdict(lambda: defaultdict(list))
-    for (strategy, hour), rows in sorted(groups.items()):
-        for field in FIELDS:
-            values = [float(r[field]) for r in rows if r[field] != ""]
-            data[strategy][field].append(mean(values) if values else float("nan"))
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            d = data[row["strategy"]]
+            for key, value in row.items():
+                if key != "strategy":
+                    d[key].append(float(value))
     return data
 
 
-def plot(ax, x, y, style, label):
-    ax.plot(x, y, label=label, linewidth=1.5, markersize=7, **style)
+def line(ax, x, d, metric, style, label, xerr_metric=None):
+    y = d[f"{metric}_mean"]
+    ci = d[f"{metric}_ci95"]
+    ax.plot(x, y, label=label, linewidth=1.5, markersize=6, **style)
+    ax.fill_between(x, [a - b for a, b in zip(y, ci)],
+                    [a + b for a, b in zip(y, ci)],
+                    color=style["color"], alpha=0.15, linewidth=0)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", default="paper_results.csv")
-    parser.add_argument("--output", default="paper_figures.png")
+    parser.add_argument("--input", default="results/summary.csv")
+    parser.add_argument("--outdir", default="results")
     args = parser.parse_args()
 
     data = load(args.input)
-    fig, axes = plt.subplots(2, 2, figsize=(12, 9), constrained_layout=True)
-    ax5, ax7, ax6, ax8 = axes.flat
+    n_seeds = int(data[STRATEGIES[0]]["n_seeds"][0])
+    os.makedirs(args.outdir, exist_ok=True)
+
+    figs = {}
+    for name in ("fig5", "fig6", "fig7", "fig8"):
+        figs[name] = plt.subplots(figsize=(5.2, 3.9), constrained_layout=True)
 
     for s in STRATEGIES:
-        if s not in data:
-            continue
         d = data[s]
         load_pct = d["offered_load_pct"]
-        util_pct = [100 * u for u in d["average_utilization"]]
+        util_pct = [100 * u for u in d["utilization_mean"]]
 
-        plot(ax5, load_pct, d["acceptance_ratio"], REAL_STYLE[s], LABELS[s])
+        line(figs["fig5"][1], load_pct, d, "acceptance_ratio", REAL[s], LABEL[s])
+        for key, x in (("fig6", load_pct), ("fig7", util_pct)):
+            ax = figs[key][1]
+            line(ax, x, d, "real_power_kw", REAL[s], LABEL[s])
+            line(ax, x, d, "ideal_power_kw", IDEAL[s], LABEL[s] + " Ideal")
+        line(figs["fig8"][1], load_pct, d, "downtime_per_sfc_s", REAL[s],
+             LABEL[s])
 
-        plot(ax6, load_pct, d["real_power_kw"], REAL_STYLE[s], LABELS[s])
-        plot(ax6, load_pct, d["ideal_power_kw"], IDEAL_STYLE[s],
-             LABELS[s] + " Ideal")
-
-        plot(ax7, util_pct, d["real_power_kw"], REAL_STYLE[s], LABELS[s])
-        plot(ax7, util_pct, d["ideal_power_kw"], IDEAL_STYLE[s],
-             LABELS[s] + " Ideal")
-
-        plot(ax8, load_pct, d["downtime_s"], REAL_STYLE[s], LABELS[s])
-
-    ax5.set(title="Fig. 5: Acceptance ratio", xlabel="Offered Load (%)",
-            ylabel="Acceptance Ratio")
-    ax6.set(title="Fig. 6: System power vs offered load",
-            xlabel="Offered Load (%)", ylabel="System power (kW)")
-    ax7.set(title="Fig. 7: System power vs utilization",
-            xlabel="Utilization (%)", ylabel="System power (kW)")
-    ax8.set(title="Fig. 8: Hourly downtime", xlabel="Offered Load (%)",
-            ylabel="Downtime (s)")
-    ax8.ticklabel_format(axis="y", style="sci", scilimits=(2, 2))
-
-    for ax in axes.flat:
+    titles = {
+        "fig5": ("Offered Load (%)", "Acceptance Ratio"),
+        "fig6": ("Offered Load (%)", "System power (kW)"),
+        "fig7": ("Utilization (%)", "System power (kW)"),
+        "fig8": ("Offered Load (%)", "Downtime per SFC (s)"),
+    }
+    for name, (fig, ax) in figs.items():
+        xlabel, ylabel = titles[name]
+        ax.set(xlabel=xlabel, ylabel=ylabel)
         ax.grid(True, alpha=0.4)
         ax.legend(fontsize=8)
+        ax.set_title(f"mean of {n_seeds} seeds, band = 95% CI", fontsize=8)
+        if name == "fig8":
+            ax.ticklabel_format(axis="y", style="sci", scilimits=(2, 2))
+        fig.savefig(os.path.join(args.outdir, f"{name}.png"), dpi=200)
 
-    fig.savefig(args.output, dpi=200)
-    print(f"Saved: {args.output}")
+    # one 2x2 overview, same layout as before
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9), constrained_layout=True)
+    for ax, name in zip(axes.flat, ("fig5", "fig7", "fig6", "fig8")):
+        src = figs[name][1]
+        for l in src.get_lines():
+            ax.plot(l.get_xdata(), l.get_ydata(), label=l.get_label(),
+                    color=l.get_color(), marker=l.get_marker(),
+                    linewidth=1.5, markersize=6)
+        for coll in src.collections:
+            for path in coll.get_paths():
+                ax.fill(path.vertices[:, 0], path.vertices[:, 1],
+                        color=coll.get_facecolor()[0], linewidth=0)
+        ax.set(xlabel=src.get_xlabel(), ylabel=src.get_ylabel(),
+               title=f"Fig. {name[-1]}")
+        ax.grid(True, alpha=0.4)
+        ax.legend(fontsize=8)
+    axes.flat[3].ticklabel_format(axis="y", style="sci", scilimits=(2, 2))
+    fig.suptitle(f"Mean of {n_seeds} seeds (band = 95% CI)")
+    out = os.path.join(args.outdir, "paper_figures.png")
+    fig.savefig(out, dpi=200)
+    print("Saved:", out, "and fig5..fig8.png in", args.outdir)
 
 
 if __name__ == "__main__":
