@@ -31,6 +31,15 @@ T975 = [float("nan"), 12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365,
         2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060,
         2.056, 2.052, 2.048, 2.045, 2.042]
 
+def t975(df):
+    """97.5% Student-t quantile: table up to df=30, Cornish-Fisher above."""
+    if df < len(T975):
+        return T975[df]
+    z = 1.959964
+    return (z + (z**3 + z) / (4 * df)
+            + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2))
+
+
 METRICS = ["acceptance_ratio", "utilization", "ideal_power_kw",
            "reconfig_power_kw", "real_power_kw", "downtime_per_sfc_s",
            "downtime_total_s", "mean_cloud_cnfs", "mean_active_servers",
@@ -74,7 +83,7 @@ def summarize(rows):
                 n = len(values)
                 m = mean(values) if n else float("nan")
                 s = stdev(values) if n > 1 else 0.0
-                t = T975[min(n - 1, len(T975) - 1)] if n > 1 else 0.0
+                t = t975(n - 1) if n > 1 else 0.0
                 out[f"{metric}_mean"] = m
                 out[f"{metric}_std"] = s
                 out[f"{metric}_ci95"] = t * s / math.sqrt(n) if n > 1 else 0.0
